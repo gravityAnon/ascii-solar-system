@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ASCII Solar System</title>
+<meta name="claude:search" content="An animated, interactive solar system drawn entirely in coloured text characters. The Sun, eight lit and textured planets, moons, Saturn’s rings, an asteroid belt and a comet orbit in a tilted view. Click a planet or use the buttons to zoom in for a fact sheet; pause and change the speed. Like an ASCII orrery or terminal planetarium.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#02030a;--fg:#c8d0e8;--mut:#7d88aa;--acc:#ffd27a;--pn:rgba(8,12,26,.92);--bd:#2a3556;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#02030a;--fg:#c8d0e8;--mut:#7d88aa;--acc:#ffd27a;--pn:rgba(8,12,26,.92);--bd:#2a3556}}
+:root[data-theme="dark"]{--bg:#02030a;--fg:#c8d0e8;--mut:#7d88aa;--acc:#ffd27a;--pn:rgba(8,12,26,.92);--bd:#2a3556}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font:13px ui-monospace,Menlo,Consolas,monospace}
+body{display:flex;flex-direction:column}
+#stage{flex:1;position:relative;min-height:0}
+canvas{position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+#hud{position:absolute;left:10px;top:6px;color:var(--acc);pointer-events:none}
+#info{position:absolute;right:10px;top:36px;width:min(340px,calc(100% - 20px));background:var(--pn);border:1px solid var(--bd);border-radius:6px;padding:10px 12px;line-height:1.5}
+#info[hidden]{display:none}
+#info h2{margin:0 0 2px;font-size:15px;letter-spacing:.08em}
+#info .k{color:var(--mut)}#info p{margin:8px 0 0;color:#aab3d0}
+#info div.r{display:flex;gap:8px}#info div.r span:first-child{width:76px;color:var(--mut);flex:none}
+@media (max-width:640px){#info{top:auto;bottom:6px;font-size:12px;line-height:1.35}}
+#bar{display:flex;flex-wrap:wrap;gap:6px;padding:8px;justify-content:center;border-top:1px solid var(--bd)}
+button{font:inherit;color:var(--fg);background:transparent;border:1px solid var(--bd);border-radius:5px;padding:5px 9px;cursor:pointer}
+button:hover,button.on{border-color:var(--acc);color:var(--acc)}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas><div id="hud"></div><div id="info" hidden></div></div>
+<div id="bar"></div>
+<script>
+"use strict";
+const TAU=Math.PI*2,EL=38*Math.PI/180,SE=Math.sin(EL),CE=Math.cos(EL),RAMP=" .:-=+*#%@",SPEEDS=[.25,.5,1,2,4,8,16];
+// ---------- noise ----------
+const P=new Uint8Array(512);{const a=[...Array(256).keys()];let s=1969;const r=()=>(s=s*16807%2147483647)/2147483647;for(let i=255;i>0;i--){const j=Math.floor(r()*(i+1));[a[i],a[j]]=[a[j],a[i]]}for(let i=0;i<512;i++)P[i]=a[i&255]}
+const L1=(p,q,t)=>p+(q-p)*t;
+function n3(x,y,z){let xi=Math.floor(x),yi=Math.floor(y),zi=Math.floor(z);const xf=x-xi,yf=y-yi,zf=z-zi,u=xf*xf*(3-2*xf),v=yf*yf*(3-2*yf),w=zf*zf*(3-2*zf);xi&=255;yi&=255;zi&=255;
+const a=P[xi]+yi,b=P[xi+1]+yi,aa=P[a]+zi,ab=P[a+1]+zi,ba=P[b]+zi,bb=P[b+1]+zi;
+return L1(L1(L1(P[aa],P[ba],u),L1(P[ab],P[bb],u),v),L1(L1(P[aa+1],P[ba+1],u),L1(P[ab+1],P[bb+1],u),v),w)/255}
+function fbm(x,y,z,o=3){let t=0,a=.5,n=0;for(let i=0;i<o;i++){t+=a*n3(x,y,z);n+=a;x*=2.03;y*=2.03;z*=2.03;a*=.5}return t/n}
+const mix=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
+const ss=(e0,e1,x)=>{let t=(x-e0)/(e1-e0);t=t<0?0:t>1?1:t;return t*t*(3-2*t)};
+function ramp(st,v){if(v<=st[0][0])return st[0][1];for(let i=1;i<st.length;i++)if(v<=st[i][0])return mix(st[i-1][1],st[i][1],(v-st[i-1][0])/(st[i][0]-st[i-1][0]));return st[st.length-1][1]}
+// ---------- textures: (x,y,z,spin) -> [r,g,b], y up ----------
+const T={
+earth(x,y,z,s){const h=fbm(x*2.1+3,y*2.1,z*2.1,4),lat=Math.abs(y),land=h>.52;let c;
+ if(land){c=ramp([[0,[52,128,56]],[.45,[96,146,62]],[.75,[150,122,82]],[1,[205,195,180]]],Math.min(1,(h-.52)/.3));if(lat<.35)c=mix(c,[30,100,45],.35);else if(lat<.55&&h<.6)c=mix(c,[196,168,100],.45)}
+ else{const d=h/.52;c=mix([6,24,92],[28,104,196],d*d)}
+ if(lat>.87||(land&&lat>.78))c=mix(c,[240,246,252],ss(.78,.9,lat));
+ const cs=Math.cos(s*.35),sn=Math.sin(s*.35),cl=fbm((x*cs+z*sn)*3+11,y*3.6,(-x*sn+z*cs)*3,3);
+ return cl>.6?mix(c,[255,255,255],Math.min(.9,(cl-.6)*5)):c},
+mars(x,y,z){const n=fbm(x*3.2,y*3.2,z*3.2,4);let c=mix([196,100,62],[122,58,40],ss(.42,.68,n));return Math.abs(y)>.9?mix(c,[240,232,226],ss(.9,.96,Math.abs(y))):c},
+venus(x,y,z,s){return mix([226,188,118],[252,236,186],fbm(x*2+Math.sin(y*5+s)*.5,y*4,z*2,3))},
+mercury(x,y,z){const g=95+fbm(x*5,y*5,z*5,4)*110;let c=[g*1.03,g*.98,g*.92];return n3(x*9+5,y*9,z*9)<.2?mix(c,[60,58,56],.5):c},
+jupiter(x,y,z){const b=Math.sin(y*11+fbm(x*2,y*6,z*2,3)*2.4)*.5+.5;let c=ramp([[0,[150,94,58]],[.35,[206,160,114]],[.65,[238,218,188]],[1,[182,122,80]]],b);
+ const dl=((Math.atan2(x,z)+Math.PI)%TAU+TAU)%TAU-Math.PI,e=(dl/.34)**2+((y+.3)/.12)**2;return e<1?mix(c,[190,66,44],1-e*e):c},
+saturn(x,y,z){return mix([206,178,126],[238,224,180],Math.sin(y*9+fbm(x*1.5,y*5,z*1.5,2)*1.6)*.5+.5)},
+uranus(x,y){return mix([136,212,222],[168,232,236],(Math.sin(y*14)*.5+.5)*.6)},
+neptune(x,y,z){const st=Math.sin(y*13+fbm(x*2,y*5,z*2,3)*3)*.5+.5;let c=mix([30,58,184],[84,134,240],st*st);
+ const dl=((Math.atan2(x,z)+Math.PI)%TAU+TAU)%TAU-Math.PI,e=(dl/.35)**2+((y+.32)/.16)**2;return e<1?mix(c,[14,24,100],1-e):c},
+flat(col){return(x,y,z)=>mix(col,[col[0]*.6,col[1]*.6,col[2]*.6],n3(x*6,y*6,z*6)*.6)}};
+// ---------- data ----------
+const B=[
+{n:"Mercury",au:.39,o:.24,sz:.9,sp:.12,t:T.mercury,c:[200,195,188],ph:3.9,k:"Terrestrial planet",d:"4,879 km",day:"58.6 Earth days",yr:"88 Earth days",m:"0",tp:"167 °C avg",b:"The smallest planet and closest to the Sun. Its heavily cratered surface looks a lot like our Moon.",mo:[]},
+{n:"Venus",au:.72,o:.32,sz:1.4,sp:-.08,t:T.venus,c:[236,210,140],ph:.6,k:"Terrestrial planet",d:"12,104 km",day:"243 Earth days (retro)",yr:"225 Earth days",m:"0",tp:"464 °C",b:"The hottest planet. A runaway greenhouse effect under thick sulfuric acid clouds. It spins backwards.",mo:[]},
+{n:"Earth",au:1,o:.40,sz:1.5,sp:1.2,t:T.earth,c:[80,170,255],ph:2.5,k:"Terrestrial planet",d:"12,742 km",day:"23 h 56 m",yr:"365.25 days",m:"1",tp:"15 °C avg",b:"The only known world with life and liquid surface water. Oceans cover about 71% of its surface.",mo:[["Moon",2.3,1.1,[200,200,196],1,.5]]},
+{n:"Mars",au:1.52,o:.49,sz:1.1,sp:1.15,t:T.mars,c:[240,120,80],ph:5.1,k:"Terrestrial planet",d:"6,779 km",day:"24 h 37 m",yr:"687 Earth days",m:"2",tp:"−65 °C avg",b:"A cold desert world home to Olympus Mons, the tallest volcano in the solar system.",mo:[["Phobos",1.7,2.8,[160,150,140],0,1],["Deimos",2.2,1.7,[170,160,150],0,3]]},
+{n:"Jupiter",au:5.2,o:.63,sz:3.3,sp:2.9,t:T.jupiter,c:[240,170,100],ph:3.7,k:"Gas giant",d:"139,820 km",day:"9 h 56 m",yr:"11.9 Earth years",m:"95+",tp:"−110 °C (cloud tops)",b:"The largest planet. Its Great Red Spot is a storm bigger than Earth that has raged for centuries.",mo:[["Io",1.7,1.9,[232,206,80],1,0],["Europa",2,1.4,[226,214,190],1,2],["Ganymede",2.35,1,[170,160,150],1,4],["Callisto",2.75,.7,[120,108,96],1,5.5]]},
+{n:"Saturn",au:9.58,o:.77,sz:2.8,sp:2.7,t:T.saturn,c:[238,222,160],ph:.3,rg:1,k:"Gas giant",d:"116,460 km",day:"10 h 34 m",yr:"29.4 Earth years",m:"270+",tp:"−140 °C (cloud tops)",b:"Famous for its spectacular rings of ice and rock. Saturn is less dense than water.",mo:[["Titan",3,.6,[216,150,70],1,1.5]]},
+{n:"Uranus",au:19.2,o:.89,sz:2,sp:-1.7,t:T.uranus,c:[140,230,235],ph:5.6,k:"Ice giant",d:"50,724 km",day:"17 h 14 m (retro)",yr:"84 Earth years",m:"28",tp:"−195 °C",b:"An ice giant tipped on its side at 98 degrees, so it rolls around the Sun like a ball.",mo:[["Titania",2,1.1,[170,165,160],0,0],["Oberon",2.5,.8,[150,140,135],0,2.5]]},
+{n:"Neptune",au:30.1,o:1,sz:2,sp:1.8,t:T.neptune,c:[90,140,255],ph:2.2,k:"Ice giant",d:"49,244 km",day:"16 h 6 m",yr:"164.8 Earth years",m:"16",tp:"−200 °C",b:"The windiest world, with supersonic storms of up to 2,000 km/h. Discovered by mathematics before it was seen.",mo:[["Triton",2.2,-.9,[200,190,190],1,1]]}];
+B.forEach(b=>b.w=.32/Math.pow(b.au,.6));
+let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+const stars=Array.from({length:170},()=>[rnd(),rnd(),rnd()*TAU,.6+rnd()*2.4,[[255,255,255],[255,255,255],[170,195,255],[255,220,170]][Math.floor(rnd()*4)]]);
+const belt=Array.from({length:340},()=>{const o=.56+rnd()*.05;return[o,rnd()*TAU,.32/Math.pow(2+(o-.5)*12,.6),".,.:."[Math.floor(rnd()*5)],90+rnd()*60]});
+const CM={a:.58,e:.74,w:2.2,n:.08,m0:1.3};
+function comet(t){const M=(CM.m0+CM.n*t)%TAU;let E=M;for(let i=0;i<7;i++)E-=(E-CM.e*Math.sin(E)-M)/(1-CM.e*Math.cos(E));
+ const x=CM.a*(Math.cos(E)-CM.e),y=CM.a*Math.sqrt(1-CM.e*CM.e)*Math.sin(E),c=Math.cos(CM.w),s=Math.sin(CM.w);return[x*c-y*s,x*s+y*c]}
+// ---------- canvas grid ----------
+const cvs=document.getElementById("c"),ctx=cvs.getContext("2d");
+let cols=80,rows=30,cw=8,chh=16,G;
+const pk=(c,k=1)=>{const f=v=>Math.min(255,Math.max(0,(v*k)|0))&252;return(f(c[0])<<16)|(f(c[1])<<8)|f(c[2])};
+function plot(x,y,c,f,z){if(x<0||y<0||x>=cols||y>=rows)return;const i=y*cols+x;if(z>=G.z[i]){G.z[i]=z;G.c[i]=c;G.f[i]=f}}
+function text(x,y,s,f,z=1e12){for(let i=0;i<s.length;i++)if(s[i]!==" ")plot(x+i,y,s[i],f,z)}
+const SP={};
+function sph(R){if(SP[R])return SP[R];const a=[],ed=1+.55/R;for(let py=-R;py<=R;py++)for(let px=-2*R;px<=2*R;px++){let nx=px/(2*R),ny=-py/R,d=nx*nx+ny*ny,nz=0;if(d>ed)continue;if(d>1){const s=1/Math.sqrt(d);nx*=s;ny*=s}else nz=Math.sqrt(1-d);a.push([px,py,nx,ny,nz])}return SP[R]=a}
+function sphere(cx,cy,R,tex,spin,L,depth,amb=.1){const c=Math.cos(spin),s=Math.sin(spin);
+ for(const[px,py,nx,ny,nz]of sph(R)){let d=(nx*L[0]+ny*L[1]+nz*L[2]+.08)/1.08;if(d<0)d=0;const b=Math.min(1,amb+(1-amb)*d+.38*nz*(1-d));
+ const col=tex(nx*c+nz*s,ny,-nx*s+nz*c,spin),lum=(col[0]*.3+col[1]*.59+col[2]*.11)/255;let i=Math.floor(Math.min(1,b*(.5+.8*lum))*9.99);if(i<1)i=1;
+ plot(cx+px,cy+py,RAMP[i],pk(col,.22+.78*b),depth+nz*R)}}
+function rings(cx,cy,R,depth,tilt=.3){const sk=-.16,cs=Math.cos(sk),sn=Math.sin(sk);
+ for(let k=1.25;k<2.18;k+=.04){if(k>1.86&&k<1.93)continue;let col,ch,br;if(k<1.5){col=[150,130,100];ch=".";br=.55}else if(k<1.86){col=[236,214,170];ch="=";br=1}else{col=[204,186,150];ch="-";br=.8}
+ const rx=R*2*k,n=Math.floor(TAU*rx*1.7)+12,f=pk(col,br);
+ for(let i=0;i<n;i++){const a=TAU*i/n,ox=Math.cos(a)*rx,oy=Math.sin(a)*rx*.5*tilt;plot(Math.round(cx+ox*cs-oy*sn),Math.round(cy+ox*sn+oy*cs),ch,f,depth+(Math.sin(a)>0?R+1:-(R+1)))}}}
+function sun(cx,cy,R,t){const C=" =+*%#@".slice(1);
+ for(let py=-2*R;py<=2*R;py++)for(let px=-4*R;px<=4*R;px++){const nx=px/(2*R),ny=py/R,r=Math.hypot(nx,ny);
+ if(r<=1){const nz=Math.sqrt(1-r*r),v=Math.min(1,Math.max(0,.45*nz+.75*fbm(nx*2.4+t*.12,ny*2.4-t*.08,t*.35,3)));
+  plot(cx+px,cy+py,"=+*%#@"[Math.min(5,Math.floor(v*6))],pk(ramp([[0,[214,70,8]],[.5,[255,164,28]],[1,[255,248,190]]],v)),nz*R)}
+ else if(r<2.1){const val=n3(Math.atan2(ny,nx)*2.2+t*.4,r*3,t*1.3)*(2.1-r)/1.1;if(val>.3)plot(cx+px,cy+py,val>.5?":":".",pk([255,150,40],Math.min(1,val*1.4)),-1)}}}
+// ---------- state ----------
+const S={t:0,sp:2,paused:false,focus:null,labels:true,orbits:true};let hits=[];
+const years=()=>B[2].w*S.t/TAU;
+function frame(){
+ G={c:new Array(cols*rows).fill(" "),f:new Uint32Array(cols*rows),z:new Float32Array(cols*rows).fill(-1e18)};
+ const t=S.t;
+ for(const[u,v,ph,sp,col]of stars){const b=Math.sin(t*sp*.7+ph),x=Math.floor(u*cols),y=Math.floor(v*rows);if(b>.75)plot(x,y,"*",pk(col),-1e9);else if(b>0)plot(x,y,".",pk(col,.55+.45*b),-1e9)}
+ hits=[];
+ if(S.focus===null)overview(t);else focusView(B[S.focus],t);
+}
+function overview(t){
+ const cx=cols>>1,cy=rows>>1,Rm=Math.min(cols*.46,rows*.46/(.5*SE)),unit=Math.max(.75,Math.min(2.2,Math.min(rows/30,cols/95)));
+ const pr=(X,Z)=>[cx+X,cy+Z*.5*SE,Z*.5*CE];
+ if(S.orbits){for(const b of B){const Rc=b.o*Rm,n=Math.floor(TAU*Rc*1.3)+24;for(let i=0;i<n;i+=2){const a=TAU*i/n,[sx,sy,d]=pr(Math.cos(a)*Rc,Math.sin(a)*Rc);plot(Math.round(sx),Math.round(sy),".",pk([70,80,120],.45+.55*(.55+.45*Math.sin(a))),d-2)}}
+  for(let i=0;i<260;i+=3){const[x,z]=comet((i/260)*TAU/CM.n-CM.m0/CM.n),[sx,sy,d]=pr(x*Rm,z*Rm);plot(Math.round(sx),Math.round(sy),".",pk([50,70,90]),d-2)}}
+ sun(cx,cy,Math.max(2,Math.floor(Math.min(rows,cols/2.2)*.075)),t);
+ for(const[o,ph,om,ch,g]of belt){const a=ph+om*t,[sx,sy,d]=pr(Math.cos(a)*o*Rm,Math.sin(a)*o*Rm);plot(Math.round(sx),Math.round(sy),ch,pk([g,g*.95,g*.88]),d)}
+ B.forEach((b,i)=>{const a=b.ph+b.w*t,ca=Math.cos(a),sa=Math.sin(a),Rc=b.o*Rm,X=ca*Rc,Z=sa*Rc,[sx,sy,dp]=pr(X,Z),x=Math.round(sx),y=Math.round(sy),R=Math.max(1,Math.floor(b.sz*unit+.5));
+  if(b.rg)rings(x,y,R,dp);
+  sphere(x,y,R,b.t,b.sp*t,[-ca,SE*sa,-CE*sa],dp);
+  for(const m of b.mo){const ma=m[5]+m[2]*t,[mx,my,md]=pr(X+Math.cos(ma)*m[1]*R*2,Z+Math.sin(ma)*m[1]*R*2);plot(Math.round(mx),Math.round(my),m[4]?"o":".",pk(m[3]),md+.5)}
+  if(S.labels&&y+R+1<rows)text(x-(b.n.length>>1),y+R+1,b.n,pk(b.c,.9));
+  hits.push([x,y,R,i])});
+ const[ex,ez]=comet(t),X=ex*Rm,Z=ez*Rm,[sx,sy,d]=pr(X,Z),r=Math.hypot(ex,ez),ux=X/(r*Rm),uz=Z/(r*Rm),tail=Math.max(3,Math.min(22,2.4/Math.max(r,.08)));
+ for(let i=1;i<tail;i+=.8){const[tx,ty,td]=pr(X+ux*i,Z+uz*i),f=1-i/tail;plot(Math.round(tx),Math.round(ty),f>.55?":":".",pk(mix([40,70,110],[200,230,255],f)),d-.3)}
+ plot(Math.round(sx),Math.round(sy),"O",pk([255,255,255]),d+1);
+ if(S.labels)text(Math.round(sx)+2,Math.round(sy)-1,"comet",pk([150,200,240]));
+}
+function focusView(b,t){
+ const wide=cols>=90,cx=wide?Math.floor(cols*.33):cols>>1,cy=wide?rows>>1:Math.floor(rows*.38),fd=m=>1.3+.55*(m[1]-1.5);
+ let reach=1.15;if(b.rg)reach=Math.max(reach,2.25);for(const m of b.mo)reach=Math.max(reach,fd(m)+.25);
+ const R=Math.floor(Math.max(2,Math.min(rows*(wide?.3:.2),(wide?cols*.62:cols*.96)/(4*reach)))),Ln=Math.hypot(.62,.3,.72),L=[-.62/Ln,.3/Ln,.72/Ln];
+ const pr=(X,Z)=>[cx+X,cy+Z*.5*.62,Z*.5*.78];
+ if(S.orbits)for(const m of b.mo){const rc=fd(m)*R*2,n=Math.floor(TAU*rc*1.3)+24;for(let i=0;i<n;i+=2){const a=TAU*i/n,[sx,sy,d]=pr(Math.cos(a)*rc,Math.sin(a)*rc);plot(Math.round(sx),Math.round(sy),".",pk([60,70,100]),d-5)}}
+ if(b.rg)rings(cx,cy,R,0,.42);
+ sphere(cx,cy,R,b.t,b.sp*t,L,0);
+ for(const m of b.mo){const a=m[5]+m[2]*t,[mx,my,md]=pr(Math.cos(a)*fd(m)*R*2,Math.sin(a)*fd(m)*R*2),x=Math.round(mx),y=Math.round(my);
+  if(m[4])sphere(x,y,1,T.flat(m[3]),0,L,md+.5,.2);else plot(x,y,"o",pk(m[3]),md+.5);
+  if(S.labels)text(x-(m[0].length>>1),y+2,m[0],pk(m[3],.75))}
+}
+// ---------- drawing / layout ----------
+function layout(){
+ const dpr=window.devicePixelRatio||1,W=cvs.clientWidth,H=cvs.clientHeight,fs=W<640?10:14;
+ cvs.width=W*dpr;cvs.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+ ctx.font=fs+"px ui-monospace,Menlo,Consolas,monospace";cw=ctx.measureText("M").width;chh=Math.round(fs*1.25);
+ cols=Math.max(30,Math.floor(W/cw));rows=Math.max(14,Math.floor(H/chh));
+}
+let lastCol=-1;const sc={};
+function draw(){
+ ctx.fillStyle="#02030a";ctx.fillRect(0,0,cvs.clientWidth,cvs.clientHeight);ctx.textBaseline="top";
+ for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){const i=y*cols+x,c=G.c[i];if(c===" ")continue;const f=G.f[i];
+  if(f!==lastCol){lastCol=f;ctx.fillStyle=sc[f]||(sc[f]="rgb("+(f>>16)+","+((f>>8)&255)+","+(f&255)+")")}
+  ctx.fillText(c,x*cw,y*chh)}
+}
+// ---------- UI ----------
+const bar=document.getElementById("bar"),info=document.getElementById("info"),hud=document.getElementById("hud");
+function btn(label,fn,id){const b=document.createElement("button");b.textContent=label;b.onclick=fn;if(id)b.id=id;bar.appendChild(b);return b}
+btn("System",()=>setFocus(null));B.forEach((b,i)=>btn(b.n,()=>setFocus(i),"p"+i));
+btn("Pause",()=>{S.paused=!S.paused;sync()},"bp");btn("Slower",()=>{S.sp=Math.max(0,S.sp-1)});btn("Faster",()=>{S.sp=Math.min(SPEEDS.length-1,S.sp+1)});
+btn("Labels",()=>{S.labels=!S.labels});btn("Orbits",()=>{S.orbits=!S.orbits});
+function sync(){document.getElementById("bp").textContent=S.paused?"Play":"Pause";B.forEach((_,i)=>document.getElementById("p"+i).classList.toggle("on",S.focus===i))}
+function setFocus(i){S.focus=i;sync();if(i===null){info.hidden=true;return}const b=B[i];
+ info.hidden=false;info.innerHTML="";const h=document.createElement("h2");h.textContent=b.n.toUpperCase();h.style.color="rgb("+b.c+")";info.appendChild(h);
+ const k=document.createElement("div");k.className="k";k.textContent=b.k;info.appendChild(k);
+ [["Diameter",b.d],["Day",b.day],["Year",b.yr],["From Sun",b.au.toFixed(2)+" AU"],["Moons",b.m],["Temp",b.tp]].forEach(([a,v])=>{const r=document.createElement("div");r.className="r";r.innerHTML="<span></span><span></span>";r.children[0].textContent=a;r.children[1].textContent=v;info.appendChild(r)});
+ const p=document.createElement("p");p.textContent=b.b;info.appendChild(p)}
+cvs.addEventListener("pointerdown",e=>{const r=cvs.getBoundingClientRect(),x=(e.clientX-r.left)/cw,y=(e.clientY-r.top)/chh;
+ if(S.focus!==null){setFocus(null);return}
+ let best=null,bd=1e9;for(const[hx,hy,R,i]of hits){const d=Math.hypot((x-hx)/2,y-hy);if(d<=R+2.5&&d<bd){bd=d;best=i}}if(best!==null)setFocus(best)});
+addEventListener("keydown",e=>{const k=e.key,n=B.length;
+ if(k>="1"&&k<="8")setFocus(+k-1);else if(k==="0"||k==="Escape")setFocus(null);
+ else if(k==="ArrowRight"||k===".")setFocus(S.focus===null?0:(S.focus+1)%n);else if(k==="ArrowLeft"||k===",")setFocus(S.focus===null?n-1:(S.focus+n-1)%n);
+ else if(k===" "){e.preventDefault();S.paused=!S.paused;sync()}else if(k==="+"||k==="=")S.sp=Math.min(SPEEDS.length-1,S.sp+1);else if(k==="-"||k==="_")S.sp=Math.max(0,S.sp-1);
+ else if(k==="l")S.labels=!S.labels;else if(k==="o")S.orbits=!S.orbits});
+addEventListener("resize",layout);
+// ---------- loop ----------
+let last=performance.now(),hc=0;
+function loop(now){const dt=Math.min(.1,(now-last)/1000);last=now;if(!S.paused)S.t+=dt*SPEEDS[S.sp];
+ frame();draw();if(hc++%8===0)hud.textContent="SOLAR SYSTEM · "+(S.paused?"paused":"speed ×"+SPEEDS[S.sp])+" · "+years().toFixed(2)+" Earth years"+(S.focus===null?" · click a planet":"");
+ requestAnimationFrame(loop)}
+layout();sync();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
